@@ -1,3 +1,39 @@
+> **sandbranch fork, branch `inkscape-1.4`.** Reworked for Inkscape 1.4 so
+> the drawing looks exactly the same after the transforms are applied,
+> checked by rendering every test drawing before and after with Inkscape and
+> comparing the pixels (in mm, px and scaled documents). What it fixes:
+>
+> * Arcs are kept as arcs. Upstream converted them to curves through inkex's
+>   `CubicSuperPath`, which puts the end of an arc in the wrong place when
+>   its radii have to be enlarged (any arc drawn by hand that is a little
+>   too small).
+> * Circles and ellipses under rotation, skew or uneven scale were drawn
+>   wrong (an approximate warning was all you got). They now stay circles or
+>   ellipses when they can and become exact arc paths when they can not.
+> * Rects under uneven scale combined with rotation, or skew, came out the
+>   wrong shape and kept a `rotate()` transform; they become paths now.
+> * `<line>` elements were not transformed at all; polylines and polygons
+>   written as `x y x y` (no commas) were not transformed either.
+> * Stroke widths were wrong when inherited from a group under nested scaled
+>   groups, and ignored when given as a `stroke-width="3"` attribute
+>   instead of in `style` (#63). Dashes and dash offsets were not scaled.
+> * `inkscape:label` and other Inkscape attributes of paths were deleted
+>   (#63). Only the ones that regenerate a shape (star, spiral, arc and
+>   path effect parameters) are removed now.
+> * Clones (`<use>`) were drawn with their original's transform twice.
+> * Clip paths and masks stayed behind when the object moved (#42), and
+>   gradients and patterns were not moved with the object (#6).
+> * Objects with a filter keep their transform (a blur can not be baked).
+> * Numbers were rounded to 6 significant digits; now 10.
+>
+> Strokes under uneven scale or skew can not be one stroke width, so they
+> are scaled by the square root of the determinant, as Inkscape does, and a
+> warning says so. Text keeps a transform (convert it to a path first).
+>
+> Install for development: `dev/install.sh` (symlinks into the user
+> extensions folder). Compare renders yourself: `dev/compare.py OUTDIR`.
+> Tests: `PYTHONPATH=/usr/share/inkscape/extensions python3 -m pytest`.
+
 # inkscape-applytransforms
 An Inkscape extension which recursively applies transformations to shapes.
 
@@ -32,7 +68,7 @@ Activate the extension from the main menu:
 
 or use it from the command line. The id of the extension is automatically available as an action:
 
-> `inkscape -g --actions com.klowner.filter.apply-transform test.svg`
+> `inkscape test.svg --actions="com.klowner.filter.apply-transform.noprefs;export-filename:out.svg;export-do"`
 
 or for older versions of Inkscape:
 
