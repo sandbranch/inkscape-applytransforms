@@ -138,6 +138,29 @@ CASES = {
 <g transform="translate({n20},{n20}) rotate(10) scale(1.2)">
   <text id="t1" x="{n20}" y="{n40}" style="font-size:{n12};font-family:sans-serif;fill:#000000">Apply</text>
 </g>""",
+    "text_lines": """
+<defs>
+  <linearGradient id="tg" gradientUnits="userSpaceOnUse" x1="{n20}" y1="0" x2="{n90}" y2="0">
+    <stop offset="0" style="stop-color:#c00000"/>
+    <stop offset="1" style="stop-color:#0000c0"/>
+  </linearGradient>
+</defs>
+<g transform="translate({n15},{n25}) scale(1.6)" style="font-size:{n9}px;font-family:sans-serif">
+  <text id="t1" x="{n20}" y="{n40}" style="line-height:1.25;letter-spacing:{n0.5}px;fill:url(#tg);stroke:#202020;stroke-width:{n0.3}"
+        xml:space="preserve"><tspan sodipodi:role="line" id="s1" x="{n20}" y="{n40}">Apply it</tspan><tspan
+        sodipodi:role="line" id="s2" x="{n20}" y="{n51.25}" style="font-size:{n12}px">Bigger</tspan></text>
+  <text id="t2" x="{n20}" y="{n90}" style="fill:#000000"><tspan id="s3" x="{n20} {n30} {n40}" y="{n90}">abc</tspan><tspan
+        id="s4" x="{n60}" y="{n100}" dx="{n2} {n4}" dy="0 {n-3}" style="font-size:150%">def</tspan></text>
+</g>""",
+    "text_skew": """
+<g transform="translate({n20},{n20}) skewX(20) scale(1.5,1.2)">
+  <text id="t1" x="{n20}" y="{n40}" style="font-size:{n12}px;font-family:sans-serif;fill:#000000"><tspan
+        id="s1" x="{n20}" y="{n40}">Skewed</tspan><tspan id="s2" x="{n20}" y="{n55}">text</tspan></text>
+</g>""",
+    "text_flip": """
+<g transform="matrix(-1.3,0,0,1.3,{n200},{n10})">
+  <text id="t1" x="{n20}" y="{n40}" style="font-size:{n12}px;font-family:sans-serif;fill:#000000">Mirror</text>
+</g>""",
     "image": """
 <g transform="translate({n20},{n20}) rotate(15)">
   <image id="i1" x="{n40}" y="{n40}" width="{n80}" height="{n80}" preserveAspectRatio="none"

@@ -28,7 +28,14 @@
 >
 > Strokes under uneven scale or skew can not be one stroke width, so they
 > are scaled by the square root of the determinant, as Inkscape does, and a
-> warning says so. Text keeps a transform (convert it to a path first).
+> warning says so.
+>
+> Text takes the scale and translation into its positions, font sizes,
+> spacing and stroke (the idea comes from Mario Voigt's copy in MightyScape,
+> done here so it renders the same, multi-line text and position lists
+> included). A rotation, flip or skew stays as a transform around the
+> text's anchor. Text on a path, flowed text and text with a filter, clip
+> or mask keep the whole transform.
 >
 > Install for development: `dev/install.sh` (symlinks into the user
 > extensions folder). Compare renders yourself: `dev/compare.py OUTDIR`.

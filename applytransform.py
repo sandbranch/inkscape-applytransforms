@@ -23,7 +23,14 @@ What happens to each kind of element:
 * line, polyline, polygon: points are transformed.
 * image: x, y, width and height are updated under translate and positive
   axis-aligned scale; otherwise the image keeps a transform.
-* text, use (clones) and objects with a filter keep the whole transform as
+* text: positions (x, y, dx, dy), font size and the other lengths in its
+  style (letter and word spacing, absolute line height, stroke) take the
+  scale and translation, as Inkscape itself does when it stores transforms
+  optimized. Only a rotation, flip, skew or non-uniform part stays, as a
+  transform attribute around the text's anchor, so text that was only moved
+  and scaled ends up with no transform. Text on a path, flowed text, text in
+  a shape and text with a filter, clip or mask keep the whole transform.
+* use (clones) and objects with a filter keep the whole transform as
   their own transform attribute, which renders exactly the same. Clones are
   compensated for the transform that went into their original.
 * stroke width, dashes and dash offset are multiplied by sqrt(|det|), as
@@ -39,6 +46,7 @@ import re
 
 import inkex
 from inkex.paths import Path
+from inkex.styles import Style
 from inkex.transforms import Transform
 
 # Elements whose content is not drawn where it stands: never walk into them.
@@ -148,6 +156,66 @@ def stroke_scale(t):
     return math.sqrt(abs(t.a * t.d - t.b * t.c))
 
 
+# What may be inside a text element we bake.
+TEXT_PARTS = {"text", "tspan", "a", "title", "desc"}
+# Style properties of text that are lengths and scale with it.
+TEXT_LENGTHS = (
+    "font-size",
+    "letter-spacing",
+    "word-spacing",
+    "line-height",
+    "baseline-shift",
+    "inline-size",
+    "shape-padding",
+    "text-indent",
+    "stroke-width",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+)
+ABSOLUTE_UNITS = {"", "px", "pt", "pc", "mm", "cm", "in", "q"}
+FONT_RELATIVE_UNITS = {"em", "ex", "ch"}
+# keywords that stay as they are (relative or not a length)
+TEXT_KEYWORDS = {
+    "normal",
+    "none",
+    "auto",
+    "inherit",
+    "initial",
+    "unset",
+    "larger",
+    "smaller",
+    "sub",
+    "super",
+    "baseline",
+}
+# percentages relative to the font size or line height (others are relative
+# to the viewport, which does not scale with the text)
+PERCENT_OK = {"font-size", "line-height", "baseline-shift"}
+
+
+def scale_text_length(prop, value, factor):
+    """Scale one text style value by factor. Lengths relative to the font
+    size stay as they are (the font size is scaled); a unitless line height
+    is a multiplier. Raises ValueError for values that can not be scaled."""
+    text = value.strip()
+    if text.lower() in TEXT_KEYWORDS:
+        return value
+    if prop == "stroke-dasharray":
+        parts = [p for p in re.split(r"[\s,]+", text) if p]
+        return ",".join(scale_text_length("stroke-width", p, factor) for p in parts)
+    m = LENGTH_RE.match(text)
+    if not m:
+        raise ValueError(value)
+    unit = m.group(2).lower()
+    if unit in FONT_RELATIVE_UNITS or (unit == "%" and prop in PERCENT_OK):
+        return value
+    if unit == "" and prop == "line-height":
+        return value
+    if unit not in ABSOLUTE_UNITS:
+        raise ValueError(value)
+    return fmt(float(m.group(1)) * factor) + m.group(2)
+
+
 def scale_length(value, factor):
     """Multiply a CSS length string, keeping its unit."""
     m = LENGTH_RE.match(str(value))
@@ -224,8 +292,11 @@ class ApplyTransform(inkex.EffectExtension):
             self.fuse_image(node, total)
         elif name in SHAPES:
             self.fuse_shape(node, total)
+        elif name == "text" and self.fuse_text(node, total):
+            pass
         else:
-            # text and anything we do not know: exact, just not flattened
+            # text we can not bake and anything we do not know: exact, just
+            # not flattened
             if name in ("text", "flowRoot"):
                 self.warnings.add(
                     "Text keeps a transform attribute (convert it to a path first "
@@ -297,6 +368,149 @@ class ApplyTransform(inkex.EffectExtension):
             self.move_resources(node, total, bbox)
         else:
             self.keep(node, total)
+
+    # -- text --------------------------------------------------------------
+
+    def fuse_text(self, node, total):
+        """Bake the scale and translation of total into a text element: its
+        positions and lengths are scaled by e = sqrt(|det|), and what is left
+        (rotation, flip, skew, non-uniform scale, all with determinant +-1)
+        stays as the transform, around the text's anchor point.
+
+        With c the anchor after the transform and S(p) = e p + (c - e a):
+        total = residual @ S, where residual has the linear part of total
+        divided by e and keeps c in place. Returns False, changing nothing,
+        when the text can not be baked exactly."""
+        e = stroke_scale(total)
+        if e < EPS:
+            return False
+        try:
+            changes = self.text_changes(node, e)
+        except ValueError:
+            return False
+        if changes is None:
+            return False
+
+        ax = self.first_number(node.get("x"))
+        ay = self.first_number(node.get("y"))
+        cx, cy = total.apply_to_point((ax, ay))
+        shift = (cx - e * ax, cy - e * ay)
+        lin = Transform((total.a / e, total.b / e, total.c / e, total.d / e, 0, 0))
+        residual = Transform(translate=(cx, cy)) @ lin @ Transform(translate=(-cx, -cy))
+        bake = Transform((e, 0, 0, e, shift[0], shift[1]))
+
+        # paint servers and clip paths in user space move with the content
+        self.move_resources(node, bake, None, node.specified_style())
+        for elem in node.iterdescendants():
+            if isinstance(elem.tag, str):
+                own = Style(elem.style)
+                for prop in ("fill", "stroke"):
+                    if elem.get(prop) is not None and prop not in own:
+                        own[prop] = elem.get(prop)
+                self.move_resources(elem, bake, None, own)
+
+        for elem, kind, key, value in changes:
+            if kind == "list":
+                axis = {"x": 0, "y": 1}.get(key)
+                new = [fmt(v * e + shift[axis]) if axis is not None else fmt(v * e) for v in value]
+                elem.set(key, " ".join(new))
+            else:
+                own = elem.style
+                own[key] = value
+                elem.style = own
+                if elem.get(key) is not None:
+                    del elem.attrib[key]
+
+        if not is_identity(residual):
+            if abs(lin.a - lin.d) < EPS and abs(lin.b + lin.c) < EPS:
+                angle = math.degrees(math.atan2(lin.b, lin.a))
+                node.attrib["transform"] = f"rotate({fmt(angle)},{fmt(cx)},{fmt(cy)})"
+            else:
+                node.attrib["transform"] = tstr(residual)
+        return True
+
+    @staticmethod
+    def first_number(value):
+        nums = NUMBER_RE.findall(value or "")
+        return float(nums[0]) if nums else 0.0
+
+    def text_changes(self, node, e):
+        """Everything fuse_text has to write, or None when the text can not
+        be baked exactly (raises ValueError for lengths it can not scale)."""
+        changes = []
+        for elem in node.iter():
+            if not isinstance(elem.tag, str):
+                continue
+            name = local(elem.tag)
+            if name not in TEXT_PARTS:
+                return None  # textPath, tref, flowed text, foreign content
+            if name in ("title", "desc"):
+                continue
+            style = elem.specified_style() if elem is node else self.own_style(elem)
+            for prop in ("filter", "clip-path", "mask"):
+                if elem is not node and str(style.get(prop, "none")).strip() != "none":
+                    return None
+            if elem is node and not self.local_resources_movable(node, Transform()):
+                return None
+            if str(style.get("shape-inside", "none")).strip() not in ("none", ""):
+                return None
+            if "font" in style or "vector-effect" in style:
+                return None
+            for prop in ("fill", "stroke"):
+                res = self.paint_server(style.get(prop))
+                if res is not None and not self.can_move_paint(res):
+                    return None
+            for key in ("x", "y", "dx", "dy"):
+                if elem.get(key) is not None:
+                    changes.append((elem, "list", key, self.user_numbers(elem.get(key))))
+            if elem.get("textLength") is not None:
+                changes.append(
+                    (elem, "list", "textLength", self.user_numbers(elem.get("textLength")))
+                )
+            for prop in TEXT_LENGTHS:
+                value = style.get(prop)
+                if value is None:
+                    if elem is node and prop == "font-size":
+                        return None  # size from the user agent: unknown
+                    if elem is node and prop == "stroke-width" and self.text_stroked(node):
+                        changes.append((elem, "style", prop, fmt(e)))
+                    continue
+                new = scale_text_length(prop, str(value), e)
+                if new != str(value) or (elem is node and elem.get(prop) is not None):
+                    changes.append((elem, "style", prop, new))
+        return changes
+
+    def text_stroked(self, node):
+        if str(node.specified_style().get("stroke", "none")).strip() != "none":
+            return True
+        return any(
+            str(self.own_style(el).get("stroke", "none")).strip() != "none"
+            for el in node.iterdescendants()
+            if isinstance(el.tag, str)
+        )
+
+    @staticmethod
+    def own_style(elem):
+        """Style set on the element itself: style attribute and
+        presentation attributes."""
+        own = Style(elem.style)
+        for prop in TEXT_LENGTHS + ("fill", "stroke", "filter", "clip-path", "mask"):
+            if elem.get(prop) is not None and prop not in own:
+                own[prop] = elem.get(prop)
+        return own
+
+    @staticmethod
+    def user_numbers(value):
+        """A list of coordinates in user units (no units or px only)."""
+        out = []
+        for token in re.split(r"[\s,]+", value.strip()):
+            if not token:
+                continue
+            m = LENGTH_RE.match(token)
+            if not m or m.group(2) not in ("", "px"):
+                raise ValueError(token)
+            out.append(float(m.group(1)))
+        return out
 
     # -- shapes ------------------------------------------------------------
 

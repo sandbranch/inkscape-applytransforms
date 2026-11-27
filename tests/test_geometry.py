@@ -62,7 +62,7 @@ def same_box(a, b, tol):
 
 SHAPE_TAGS = ("path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "use")
 BOX_TAGS = SHAPE_TAGS + ("image",)
-GEOMETRY_CASES = [c for c in samples.CASES if c not in ("text",)]
+GEOMETRY_CASES = [c for c in samples.CASES if not c.startswith("text")]
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -129,7 +129,7 @@ def test_dashes_scale_with_the_stroke(kind, tmp_path):
     assert float(style["stroke-dashoffset"]) == pytest.approx(2 * k * 1.7)
 
 
-KEEPS_A_TRANSFORM = ("text", "image", "clone", "clone_clipped", "blur")
+KEEPS_A_TRANSFORM = ("text", "text_skew", "text_flip", "image", "clone", "clone_clipped", "blur")
 NO_TRANSFORM_LEFT = [c for c in samples.CASES if c not in KEEPS_A_TRANSFORM]
 
 
@@ -211,3 +211,54 @@ def test_gradient_copy_keeps_stops(tmp_path):
     grad = after.getElementById(re.search(r"#([^)]+)", r1.style["fill"]).group(1))
     assert grad.get("gradientUnits") == "userSpaceOnUse"
     assert grad.href.get("id") == "lg"
+
+
+def px(value):
+    assert value.endswith("px")
+    return float(value[:-2])
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_text_takes_scale_and_translation(kind, tmp_path):
+    """Moved and scaled text ends up with no transform: positions, font
+    sizes, spacing and stroke take the scale (as Inkscape does when it stores
+    transforms optimized). Relative sizes (%) and the unitless line height
+    stay as they are."""
+    k = samples.KINDS[kind][1]
+    after = run(samples.make("text_lines", kind), tmp_path)
+    t1, t2 = after.getElementById("t1"), after.getElementById("t2")
+    assert t1.attrib.get("transform") is None and t2.attrib.get("transform") is None
+    assert float(t1.get("x")) == pytest.approx(15 * k + 1.6 * 20 * k)
+    assert float(t1.get("y")) == pytest.approx(25 * k + 1.6 * 40 * k)
+    assert px(t1.style["font-size"]) == pytest.approx(9 * k * 1.6)  # inherited from the group
+    assert px(t1.style["letter-spacing"]) == pytest.approx(0.5 * k * 1.6)
+    assert float(t1.style["stroke-width"]) == pytest.approx(0.3 * k * 1.6)
+    assert t1.style["line-height"] == "1.25"
+    assert px(after.getElementById("s2").style["font-size"]) == pytest.approx(12 * k * 1.6)
+    xs = [float(v) for v in after.getElementById("s3").get("x").split()]
+    assert xs == pytest.approx([15 * k + 1.6 * v * k for v in (20, 30, 40)])
+    s4 = after.getElementById("s4")
+    assert [float(v) for v in s4.get("dx").split()] == pytest.approx([3.2 * k, 6.4 * k])
+    assert s4.style["font-size"] == "150%"
+
+
+def test_text_keeps_rotation_around_its_anchor(tmp_path):
+    after = run(samples.make("text", "mm"), tmp_path)
+    t1 = after.getElementById("t1")
+    assert t1.style["font-size"] == "14.4"
+    m = re.fullmatch(r"rotate\(([^,]+),([^,]+),([^)]+)\)", t1.attrib["transform"])
+    assert float(m.group(1)) == pytest.approx(10)
+    assert (float(m.group(2)), float(m.group(3))) == pytest.approx(
+        (float(t1.get("x")), float(t1.get("y")))
+    )
+
+
+def test_text_on_path_keeps_its_transform(tmp_path):
+    svg = samples.make("text", "mm").replace(
+        ">Apply</text>",
+        '><textPath xlink:href="#guide">Apply</textPath></text><path id="guide" d="M 0,0 L 50,0"/>',
+    )
+    after = run(svg, tmp_path)
+    t1 = after.getElementById("t1")
+    assert t1.style["font-size"] == "12"
+    assert "matrix" in t1.attrib["transform"]
